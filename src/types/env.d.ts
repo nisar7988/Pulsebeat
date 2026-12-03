@@ -6,6 +6,7 @@ declare namespace NodeJS {
     readonly EXPO_PUBLIC_LYRICS_API_URL?: string;
     readonly EXPO_PUBLIC_SHOUTOUT_URL?: string;
     readonly EXPO_PUBLIC_GITHUB_REPO_API?: string;
+    readonly EXPO_PUBLIC_SENTRY_DSN?: string;
   }
 }
 

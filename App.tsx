@@ -10,14 +10,29 @@ import StallionUpdateModal from './src/components/global/StallionUpdateModal';
 import RootNavigator from './src/navigation';
 import { ThemedContainer, useAppTheme } from './src/theme';
 import { initializePlayer } from './src/service/player';
-import { useUserStore } from './src/store';
+import { useCurrentSongStore, useUserStore } from './src/store';
+import {
+  captureAppError,
+  initSentry,
+  Sentry,
+  setStartupDiagnosticContext,
+} from './src/config/sentry';
 import './global.css';
+
+initSentry();
 
 function App() {
   const isDarkMode = useColorScheme() === 'dark';
   const [splashVisible, setSplashVisible] = React.useState(true);
   const [playerReady, setPlayerReady] = React.useState(false);
   const userHydrated = useUserStore((state) => state._hasHydrated);
+  const hasCompletedOnboarding = useUserStore(
+    (state) => state.hasCompletedOnboarding,
+  );
+  const themeId = useUserStore((state) => state.themeId);
+  const hasPersistedSong = useCurrentSongStore((state) =>
+    Boolean(state.currentSong),
+  );
   const { theme } = useAppTheme();
 
   const navigationTheme = React.useMemo(
@@ -33,9 +48,28 @@ function App() {
 
   React.useEffect(() => {
     initializePlayer()
-      .catch((e) => console.log('Init player error:', e))
+      .catch((e) => {
+        console.log('Init player error:', e);
+        captureAppError(e, { phase: 'initializePlayer' });
+      })
       .finally(() => setPlayerReady(true));
   }, []);
+
+  React.useEffect(() => {
+    if (!userHydrated) return;
+    setStartupDiagnosticContext({
+      hasCompletedOnboarding,
+      hasPersistedSong,
+      themeId,
+      playerInitialized: playerReady,
+    });
+  }, [
+    hasCompletedOnboarding,
+    hasPersistedSong,
+    playerReady,
+    themeId,
+    userHydrated,
+  ]);
 
   return (
     <SafeAreaProvider>
@@ -59,4 +93,4 @@ function App() {
   );
 }
 
-export default withStallion(App);
+export default Sentry.wrap(withStallion(App));

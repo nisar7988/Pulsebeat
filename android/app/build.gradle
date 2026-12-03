@@ -77,6 +77,32 @@ def enableProguardInReleaseBuilds = false
  */
 def jscFlavor = 'io.github.react-native-community:jsc-android:2026004.+'
 
+def loadEnvVar(String key) {
+    def fromEnv = System.getenv(key)
+    if (fromEnv != null && !fromEnv.trim().isEmpty()) {
+        return fromEnv.trim()
+    }
+    def envFile = rootProject.file("../.env")
+    if (envFile.exists()) {
+        for (String rawLine : envFile.readLines("UTF-8")) {
+            def line = rawLine.trim()
+            if (line.isEmpty() || line.startsWith("#")) continue
+            def eqIdx = line.indexOf("=")
+            if (eqIdx <= 0) continue
+            def k = line.substring(0, eqIdx).trim()
+            if (k == key) {
+                def v = line.substring(eqIdx + 1).trim()
+                if ((v.startsWith('"') && v.endsWith('"')) || (v.startsWith("'") && v.endsWith("'"))) {
+                    v = v.substring(1, v.length() - 1)
+                }
+                return v
+            }
+        }
+    }
+    return ""
+}
+
+apply from: new File(["node", "--print", "require.resolve('@sentry/react-native/package.json')"].execute().text.trim(), "../sentry.gradle")
 android {
     ndkVersion rootProject.ext.ndkVersion
     buildToolsVersion rootProject.ext.buildToolsVersion
@@ -89,6 +115,8 @@ android {
         targetSdkVersion rootProject.ext.targetSdkVersion
         versionCode 1
         versionName "0.0.1"
+        def sentryDsn = loadEnvVar("EXPO_PUBLIC_SENTRY_DSN").replace("\\", "\\\\").replace("\"", "\\\"")
+        buildConfigField "String", "SENTRY_DSN", "\"${sentryDsn}\""
     }
     signingConfigs {
         debug {

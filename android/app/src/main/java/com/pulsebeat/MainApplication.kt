@@ -11,6 +11,7 @@ import com.facebook.react.ReactNativeApplicationEntryPoint.loadReactNative
 import com.facebook.react.defaults.DefaultReactHost.getDefaultReactHost
 import com.pulsebeat.lockscreen.LockScreenPackage
 import com.stallion.Stallion
+import io.sentry.react.RNSentrySDK
 
 class MainApplication : Application(), ReactApplication {
 
@@ -28,6 +29,18 @@ class MainApplication : Application(), ReactApplication {
 
   override fun onCreate() {
     super.onCreate()
+    if (BuildConfig.SENTRY_DSN.isNotBlank()) {
+      try {
+        RNSentrySDK.init(this) { options ->
+          options.dsn = BuildConfig.SENTRY_DSN
+          options.environment = if (BuildConfig.DEBUG) "development" else "production"
+          options.isEnableNdk = true
+          options.isAttachStacktrace = true
+        }
+      } catch (_: Throwable) {
+        // Ignore malformed DSN or early Sentry init failure so app launch continues
+      }
+    }
     loadReactNative(this)
     ApplicationLifecycleDispatcher.onApplicationCreate(this)
   }
