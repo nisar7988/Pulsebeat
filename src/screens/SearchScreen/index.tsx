@@ -400,20 +400,29 @@ const SearchScreen = () => {
     setActiveMood('All');
   };
 
-  const handlePlaySong = (song: Song) => {
-    try {
-      if (query.trim()) {
-        addRecent(query.trim());
-      }
-    } catch (e) {
-      console.log('Error adding recent search:', e);
-    }
-
-    navigateAndPlaySong(navigation, song);
-  };
-
   const isSearchingSongs = query.trim().length > 0 && activeScope === 'Songs';
   const isSearchingCollections = query.trim().length > 0 && activeScope !== 'Songs';
+  const activeSongList = isSearchingSongs ? searchResults : topPicks;
+
+  const handlePlaySong = useCallback(
+    (song: Song) => {
+      try {
+        if (query.trim()) {
+          addRecent(query.trim());
+        }
+      } catch (e) {
+        console.log('Error adding recent search:', e);
+      }
+
+      const idx = activeSongList.findIndex((s) => s.id === song.id);
+      if (idx >= 0) {
+        playQueueAndNavigate(navigation, activeSongList, idx);
+      } else {
+        navigateAndPlaySong(navigation, song);
+      }
+    },
+    [activeSongList, addRecent, navigation, query],
+  );
 
   const displayList: Array<Song | CollectionSearchItem> = useMemo(() => {
     if (isSearchingCollections) {

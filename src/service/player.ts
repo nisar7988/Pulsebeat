@@ -19,7 +19,7 @@ import { useCurrentSongStore } from '../store/useCurrentSongStore';
 import { useUserStore, AudioQuality } from '../store/useUserStore';
 import { useListeningStore } from '../store/useListeningStore';
 import { useDownloadStore } from '../store/useDownloadStore';
-import { getSongDetails, getSongSuggestions } from './music';
+import { getSongBySearch, getSongDetails, getSongSuggestions } from './music';
 import { syncPlaybackWidget } from './widgetSync';
 import { decodeHtmlEntities, pickAudioUrlByQuality } from './audioUtils';
 import { getLocalArtworkUri, getLocalAudioUri } from './download';
@@ -30,8 +30,15 @@ let isPlayerInitialized = false;
 let isInitializing = false;
 let playbackListenerRegistered = false;
 let inFlightSongId: string | null = null;
+let activePlaybackRequestId = 0;
+let pendingPlaybackSongId: string | null = null;
+let applyingQueueRequestId: number | null = null;
 let suggestionsInFlight: { songId: string; promise: Promise<void> } | null = null;
 let optimisticPlayingLock: { value: boolean; expiresAt: number } | null = null;
+
+export function isPlaybackPendingForSong(songId?: string | null): boolean {
+  return Boolean(songId && pendingPlaybackSongId === songId);
+}
 
 function applyOptimisticPlaying(playing: boolean, lockMs = 650): void {
   optimisticPlayingLock = {
@@ -98,6 +105,7 @@ function registerPlaybackStateSync() {
     syncPlaybackWidget();
   });
   TrackPlayer.addEventListener(Event.PlaybackActiveTrackChanged, (event) => {
+    if (applyingQueueRequestId !== null) return;
     const nextId = event.track?.id;
     if (nextId) {
       const matched = findSongById(nextId);
@@ -250,11 +258,37 @@ async function appendRelatedTracks(seedSongId: string): Promise<void> {
       let candidates: Song[] = [];
       try {
         const res = await getSongSuggestions(seedSongId);
-        if (Array.isArray(res?.data)) {
-          candidates = res.data;
+        const rawSuggestions = Array.isArray(res?.data)
+          ? res.data
+          : res?.data?.results || res?.data?.songs || [];
+        if (Array.isArray(rawSuggestions)) {
+          candidates = rawSuggestions;
         }
       } catch (err) {
         console.log('Suggestions fetch error:', err);
+      }
+
+      if (!candidates.length && typeof getSongBySearch === 'function') {
+        const seedSong = findSongById(seedSongId);
+        const artistQuery =
+          seedSong?.artists?.primary?.[0]?.name ||
+          seedSong?.artists?.all?.[0]?.name;
+        if (artistQuery) {
+          try {
+            const artistRes = await getSongBySearch(
+              decodeHtmlEntities(artistQuery),
+              1,
+              15,
+            );
+            const rawArtistSongs =
+              artistRes?.data?.results || artistRes?.data?.songs || [];
+            if (Array.isArray(rawArtistSongs)) {
+              candidates = rawArtistSongs;
+            }
+          } catch (err) {
+            console.log('Artist fallback suggestions error:', err);
+          }
+        }
       }
 
       if (!candidates.length) {
@@ -293,12 +327,20 @@ async function appendRelatedTracks(seedSongId: string): Promise<void> {
   return run;
 }
 
-export const playSong = async (song?: Song) => {
+export const playSong = async (song?: Song, expectedRequestId?: number) => {
   const targetId = song?.id ?? useCurrentSongStore.getState().currentSong?.id;
   if (targetId && inFlightSongId === targetId) {
     return;
   }
+  const requestId =
+    typeof expectedRequestId === 'number'
+      ? expectedRequestId
+      : ++activePlaybackRequestId;
+  applyingQueueRequestId = null;
   inFlightSongId = targetId ?? null;
+  if (targetId) {
+    pendingPlaybackSongId = targetId;
+  }
 
   try {
     if (song) {
@@ -310,11 +352,14 @@ export const playSong = async (song?: Song) => {
     registerSongsInCatalog([currentSong]);
     applyOptimisticPlaying(true, 1200);
     await initializePlayer();
+    if (requestId !== activePlaybackRequestId) return;
 
     // If the selected song is already the active track in TrackPlayer, resume playback if paused
     const activeTrack = await TrackPlayer.getActiveTrack();
+    if (requestId !== activePlaybackRequestId) return;
     if (activeTrack?.id === currentSong.id) {
       const playbackState = await TrackPlayer.getPlaybackState();
+      if (requestId !== activePlaybackRequestId) return;
       if (playbackState.state !== State.Playing) {
         await TrackPlayer.play();
       }
@@ -344,11 +389,13 @@ export const playSong = async (song?: Song) => {
         console.log('Error fetching audioUrl fallback:', err);
       }
     }
+    if (requestId !== activePlaybackRequestId) return;
 
     const artwork = getLocalArtworkUri(currentSong.id) || getSongArtwork(currentSong);
 
     if (audioUrl) {
       await TrackPlayer.reset();
+      if (requestId !== activePlaybackRequestId) return;
 
       await TrackPlayer.add({
         id: currentSong.id,
@@ -358,6 +405,7 @@ export const playSong = async (song?: Song) => {
         artwork: artwork,
         duration: currentSong.duration || undefined,
       });
+      if (requestId !== activePlaybackRequestId) return;
 
       await TrackPlayer.play();
       useListeningStore.getState().recordPlay(currentSong);
@@ -381,6 +429,9 @@ export const playSong = async (song?: Song) => {
     if (inFlightSongId === targetId) {
       inFlightSongId = null;
     }
+    if (requestId === activePlaybackRequestId && pendingPlaybackSongId === targetId) {
+      pendingPlaybackSongId = null;
+    }
   }
 };
 
@@ -389,6 +440,8 @@ export const playSong = async (song?: Song) => {
  * until the transition animation finishes so navigation stays responsive.
  */
 export const navigateAndPlaySong = (navigation: any, song: Song) => {
+  const requestId = ++activePlaybackRequestId;
+  pendingPlaybackSongId = song.id;
   registerSongsInCatalog([song]);
   useCurrentSongStore.getState().setCurrentSong(song);
   applyOptimisticPlaying(true, 1200);
@@ -402,7 +455,8 @@ export const navigateAndPlaySong = (navigation: any, song: Song) => {
 
   requestAnimationFrame(() => {
     setTimeout(() => {
-      playSong(song).catch((err) => {
+      if (requestId !== activePlaybackRequestId) return;
+      playSong(song, requestId).catch((err) => {
         console.log('Error playing song:', err);
       });
     }, 50);
@@ -418,10 +472,12 @@ export const playQueueAndNavigate = (
   startIndex = 0,
 ) => {
   if (!songs.length) return;
+  const requestId = ++activePlaybackRequestId;
   registerSongsInCatalog(songs);
   const safeIndex = Math.max(0, Math.min(startIndex, songs.length - 1));
   const targetSong = songs[safeIndex];
 
+  pendingPlaybackSongId = targetSong.id;
   useCurrentSongStore.getState().setCurrentSong(targetSong);
   applyOptimisticPlaying(true, 1200);
 
@@ -434,29 +490,76 @@ export const playQueueAndNavigate = (
 
   requestAnimationFrame(() => {
     setTimeout(async () => {
+      if (requestId !== activePlaybackRequestId) return;
       try {
         await initializePlayer();
-        const quality = useUserStore.getState().audioQuality;
-        const tracks = songs
-          .map((s) => toTrackItem(s, quality))
-          .filter((t): t is AddTrack => t !== null);
+        if (requestId !== activePlaybackRequestId) return;
 
-        if (!tracks.length) {
-          await playSong(targetSong);
+        const quality = useUserStore.getState().audioQuality;
+        const playablePairs: Array<{ song: Song; track: AddTrack }> = [];
+
+        for (const s of songs) {
+          const track = toTrackItem(s, quality);
+          if (track) {
+            playablePairs.push({ song: s, track });
+          } else if (s.id === targetSong.id) {
+            try {
+              const data = await getSongDetails(s.id);
+              const detail = data?.data?.[0];
+              if (detail?.downloadUrl?.length) {
+                const enriched: Song = { ...s, downloadUrl: detail.downloadUrl };
+                registerSongsInCatalog([enriched]);
+                const resolvedTrack = toTrackItem(enriched, quality);
+                if (resolvedTrack) {
+                  playablePairs.push({ song: enriched, track: resolvedTrack });
+                }
+              }
+            } catch (err) {
+              console.log('Error fetching target song details for queue:', err);
+            }
+          }
+        }
+        if (requestId !== activePlaybackRequestId) return;
+
+        if (!playablePairs.length) {
+          await playSong(targetSong, requestId);
           return;
         }
 
+        const tracks = playablePairs.map((p) => p.track);
+        const foundIdx = tracks.findIndex((t) => t.id === targetSong.id);
+        const resolvedIdx = foundIdx >= 0 ? foundIdx : 0;
+        const resolvedSong = playablePairs[resolvedIdx].song;
+
+        applyingQueueRequestId = requestId;
         await TrackPlayer.reset();
+        if (requestId !== activePlaybackRequestId) return;
+
         await TrackPlayer.add(tracks);
-        const targetTrackIdx = tracks.findIndex((t) => t.id === targetSong.id);
-        if (targetTrackIdx > 0) {
-          await TrackPlayer.skip(targetTrackIdx);
+        if (requestId !== activePlaybackRequestId) return;
+
+        if (resolvedIdx > 0) {
+          await TrackPlayer.skip(resolvedIdx);
+          if (requestId !== activePlaybackRequestId) return;
         }
+
         await TrackPlayer.play();
-        useListeningStore.getState().recordPlay(targetSong);
+        if (requestId !== activePlaybackRequestId) return;
+
+        applyingQueueRequestId = null;
+        useCurrentSongStore.getState().setCurrentSong(resolvedSong);
+        useListeningStore.getState().recordPlay(resolvedSong);
+        syncPlaybackWidget();
       } catch (err) {
         console.log('Error playing queue:', err);
         await syncPlayingFromNative();
+      } finally {
+        if (applyingQueueRequestId === requestId) {
+          applyingQueueRequestId = null;
+        }
+        if (requestId === activePlaybackRequestId && pendingPlaybackSongId === targetSong.id) {
+          pendingPlaybackSongId = null;
+        }
       }
     }, 50);
   });
@@ -506,9 +609,21 @@ export const skipToNextSong = async () => {
     let activeIdx = await TrackPlayer.getActiveTrackIndex();
     const activeTrack = await TrackPlayer.getActiveTrack();
 
+    if (typeof activeIdx !== 'number' || activeIdx < 0) {
+      const currentId =
+        activeTrack?.id || useCurrentSongStore.getState().currentSong?.id;
+      const matchedIdx = currentId
+        ? queue.findIndex((t) => t.id === currentId)
+        : -1;
+      if (matchedIdx >= 0) {
+        activeIdx = matchedIdx;
+      }
+    }
+
     const needsMoreTracks =
       queue.length <= 1 ||
-      activeIdx === undefined ||
+      typeof activeIdx !== 'number' ||
+      activeIdx < 0 ||
       activeIdx >= queue.length - 1;
 
     if (needsMoreTracks) {
@@ -518,6 +633,16 @@ export const skipToNextSong = async () => {
         await appendRelatedTracks(seedId);
         queue = await TrackPlayer.getQueue();
         activeIdx = await TrackPlayer.getActiveTrackIndex();
+        if (typeof activeIdx !== 'number' || activeIdx < 0) {
+          const currentId =
+            activeTrack?.id || useCurrentSongStore.getState().currentSong?.id;
+          const matchedIdx = currentId
+            ? queue.findIndex((t) => t.id === currentId)
+            : -1;
+          if (matchedIdx >= 0) {
+            activeIdx = matchedIdx;
+          }
+        }
       }
     }
 

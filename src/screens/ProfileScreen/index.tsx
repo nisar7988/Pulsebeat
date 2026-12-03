@@ -36,7 +36,7 @@ import {
   getSongArtistName,
   getSongArtwork,
   getSongTitle,
-  navigateAndPlaySong,
+  playQueueAndNavigate,
 } from '../../service/player';
 import EditProfileModal, { AVATAR_PRESETS } from './components/EditProfileModal';
 import EditArtistsModal from './components/EditArtistsModal';
@@ -384,11 +384,17 @@ export default function ProfileScreen() {
                 showsHorizontalScrollIndicator={false}
                 contentContainerClassName="px-5 gap-3"
               >
-                {topPlayedTracks.map(({ song, count }) => (
+                {topPlayedTracks.map(({ song, count }, index) => (
                   <TouchableOpacity
                     key={song.id}
                     activeOpacity={0.85}
-                    onPress={() => navigateAndPlaySong(navigation, song)}
+                    onPress={() =>
+                      playQueueAndNavigate(
+                        navigation,
+                        topPlayedTracks.map((t) => t.song),
+                        index,
+                      )
+                    }
                     className="w-32"
                   >
                     <View className="w-32 h-32 rounded-2xl overflow-hidden border border-glass-border bg-glass-tint relative">
@@ -442,11 +448,11 @@ export default function ProfileScreen() {
                 showsHorizontalScrollIndicator={false}
                 contentContainerClassName="px-5 gap-3"
               >
-                {likedSongs.slice(0, 12).map((song) => (
+                {likedSongs.slice(0, 12).map((song, index) => (
                   <TouchableOpacity
                     key={song.id}
                     activeOpacity={0.85}
-                    onPress={() => navigateAndPlaySong(navigation, song)}
+                    onPress={() => playQueueAndNavigate(navigation, likedSongs, index)}
                     className="w-28"
                   >
                     <View className="w-28 h-28 rounded-2xl overflow-hidden border border-glass-border bg-glass-tint relative">

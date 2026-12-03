@@ -26,7 +26,7 @@ import {
 } from '../../service/music';
 import { Song } from '../../types/song';
 import { useUserStore, useCurrentSongStore } from '../../store';
-import { navigateAndPlaySong } from '../../service/player';
+import { navigateAndPlaySong, playQueueAndNavigate } from '../../service/player';
 import { AppTabParamList, RootStackParamList } from '../../navigation/types';
 import { useAppTheme } from '../../theme';
 import { GlassMiniPlayer } from '../../components/global/GlassMiniPlayer';
@@ -133,11 +133,34 @@ export default function HomeScreen() {
   const genreCache = useRef<Map<string, Song[]>>(new Map());
   const artistCache = useRef<Map<string, Song[]>>(new Map());
 
-  const handlePlaySong = useCallback(
-    (song: Song) => {
-      navigateAndPlaySong(navigation, song);
+  const playFromList = useCallback(
+    (list: Song[], song: Song) => {
+      const idx = list.findIndex((s) => s.id === song.id);
+      if (idx >= 0) {
+        playQueueAndNavigate(navigation, list, idx);
+      } else {
+        navigateAndPlaySong(navigation, song);
+      }
     },
     [navigation],
+  );
+
+  const visibleArtists = useMemo(() => artistList.slice(0, 8), [artistList]);
+  const visibleArtistSongs = useMemo(() => artistSongs.slice(0, 6), [artistSongs]);
+
+  const handlePlayArtistSong = useCallback(
+    (song: Song) => playFromList(visibleArtistSongs, song),
+    [playFromList, visibleArtistSongs],
+  );
+
+  const handlePlayGenreSong = useCallback(
+    (song: Song) => playFromList(genreSongs, song),
+    [genreSongs, playFromList],
+  );
+
+  const handlePlayTrendingSong = useCallback(
+    (song: Song) => playFromList(trendingSongs, song),
+    [playFromList, trendingSongs],
   );
 
   // Load personalized artists: user's selected artists first, then language-matched popular artists
@@ -296,18 +319,25 @@ export default function HomeScreen() {
     fetchLanguageSongs,
   ]);
 
-  const renderHorizontalSong = useCallback(
+  const renderArtistHorizontalSong = useCallback(
     ({ item }: { item: Song }) => (
-      <HorizontalSongCard song={item} onPlay={handlePlaySong} />
+      <HorizontalSongCard song={item} onPlay={handlePlayArtistSong} />
     ),
-    [handlePlaySong],
+    [handlePlayArtistSong],
+  );
+
+  const renderGenreHorizontalSong = useCallback(
+    ({ item }: { item: Song }) => (
+      <HorizontalSongCard song={item} onPlay={handlePlayGenreSong} />
+    ),
+    [handlePlayGenreSong],
   );
 
   const renderTrendingSong = useCallback(
     ({ item }: { item: Song }) => (
-      <SongCard song={item} onPlay={handlePlaySong} />
+      <SongCard song={item} onPlay={handlePlayTrendingSong} />
     ),
-    [handlePlaySong],
+    [handlePlayTrendingSong],
   );
 
   const openArtistsPage = useCallback(() => {
@@ -347,9 +377,6 @@ export default function HomeScreen() {
       (navigation as any).navigate('ArtistSongs', params);
     }
   }, [activeArtist, activeArtistDisplayName, activeMatchedArtist, navigation]);
-
-  const visibleArtists = useMemo(() => artistList.slice(0, 8), [artistList]);
-  const visibleArtistSongs = useMemo(() => artistSongs.slice(0, 6), [artistSongs]);
 
   const renderArtistChip = useCallback(
     ({ item }: { item: ApiArtist }) => {
@@ -461,7 +488,7 @@ export default function HomeScreen() {
                   horizontal
                   data={visibleArtistSongs}
                   keyExtractor={keyExtractorSong}
-                  renderItem={renderHorizontalSong}
+                  renderItem={renderArtistHorizontalSong}
                   showsHorizontalScrollIndicator={false}
                   contentContainerClassName="px-5 py-2"
                   initialNumToRender={4}
@@ -544,7 +571,7 @@ export default function HomeScreen() {
                 horizontal
                 data={genreSongs}
                 keyExtractor={keyExtractorSong}
-                renderItem={renderHorizontalSong}
+                renderItem={renderGenreHorizontalSong}
                 showsHorizontalScrollIndicator={false}
                 contentContainerClassName="px-5 py-2 mt-1"
                 initialNumToRender={4}
@@ -577,7 +604,8 @@ export default function HomeScreen() {
       openArtistsPage,
       refreshing,
       renderArtistChip,
-      renderHorizontalSong,
+      renderArtistHorizontalSong,
+      renderGenreHorizontalSong,
       theme.colors.accent.DEFAULT,
       userGenres,
       userLanguages,

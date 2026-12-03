@@ -10,9 +10,10 @@ import {
 import LinearGradient from 'react-native-linear-gradient';
 import { useNavigation, useRoute, RouteProp } from '@react-navigation/native';
 import { NativeStackNavigationProp } from '@react-navigation/native-stack';
-import { useProgress, useActiveTrack } from 'react-native-track-player';
+import TrackPlayer, { useProgress, useActiveTrack } from 'react-native-track-player';
 import type { RootStackParamList } from '../../navigation/types';
 import {
+  isPlaybackPendingForSong,
   playSong,
   skipToNextSong,
   skipToPreviousSong,
@@ -224,12 +225,24 @@ const NowPlayingScreen = () => {
   useEffect(() => {
     if (!song || activeTrack?.id === song.id) return;
     if (currentSong && currentSong.id !== song.id) return;
-    const timer = setTimeout(() => {
+    if (isPlaybackPendingForSong(song.id)) return;
+    let cancelled = false;
+    const timer = setTimeout(async () => {
+      if (cancelled || isPlaybackPendingForSong(song.id)) return;
+      const latestCurrent = useCurrentSongStore.getState().currentSong;
+      if (latestCurrent && latestCurrent.id !== song.id) return;
+      const nativeActive = await TrackPlayer.getActiveTrack().catch(
+        () => undefined,
+      );
+      if (cancelled || nativeActive?.id === song.id) return;
       playSong(song).catch((err: any) =>
         console.log('PlayerScreen playSong error:', err),
       );
     }, 150);
-    return () => clearTimeout(timer);
+    return () => {
+      cancelled = true;
+      clearTimeout(timer);
+    };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [song?.id]);
 
